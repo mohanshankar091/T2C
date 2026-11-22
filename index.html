@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<title>Trash to Cash - Auto AI</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.4/dist/teachablemachine-image.min.js"></script>
+<style>
+body{font-family:Arial;text-align:center;background:#e8f5e9;padding:10px}
+.box{background:white;padding:15px;border-radius:12px;max-width:450px;margin:auto}
+video,img{width:100%;border-radius:10px;border:2px solid green;max-height:350px;object-fit:cover}
+input,button{padding:12px;margin:5px;width:90%;border-radius:8px;border:1px solid #ccc;font-size:16px}
+button{background:#15803d;color:white;border:none}
+#bill{display:none;text-align:left;border:2px solid #000;padding:15px;margin-top:10px;background:#fff}
+label{font-size:14px;font-weight:bold;display:block;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="box">
+<h2>♻️ Trash to Cash</h2>
+<p id="today"></p>
+
+<video id="cam" autoplay playsinline muted style="display:none"></video>
+<canvas id="canvas" style="display:none"></canvas>
+<img id="preview" style="display:none">
+
+<button onclick="startCamera()">📷 Start Live Camera</button>
+
+<label>📸 Capture from Camera:</label>
+<input type="file" id="fileInput" accept="image/*" capture="environment">
+
+<label>🖼️ Choose from Gallery:</label>
+<input type="file" id="galleryInput" accept="image/*">
+
+<h3>Manual KG</h3>
+<input type="number" id="kg" value="2" oninput="updatePrice()">
+
+<h2 id="result" style="color:green">Take Photo - AI will detect</h2>
+<h1 id="cash"></h1>
+<p id="aiStatus" style="font-size:12px;color:blue"></p>
+
+<button onclick="generateBill()">🧾 Generate Bill</button>
+
+<div id="bill">
+<b>INVOICE T2C-001</b><br>
+Date: <span id="billDate"></span><br>
+Time: <span id="billTime"></span><br><br>
+<table border="1" width="100%" cellpadding="8">
+<tr><th>Item</th><th>KG</th><th>Total</th></tr>
+<tr><td id="b_item">-</td><td id="b_kg">-</td><td id="b_total">-</td></tr>
+</table>
+<h3 id="b_grand"></h3>
+<button onclick="window.print()">Print</button>
+</div>
+</div>
+
+<script>
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/xrBavpaDN/";
+let model, lastDetected="Plastic Waste", lastRate=12;
+
+function updateDate(){
+ let now=new Date();
+ document.getElementById('today').innerText=now.toLocaleDateString()+" "+now.toLocaleTimeString();
+ document.getElementById('billDate').innerText=now.toLocaleDateString();
+ document.getElementById('billTime').innerText=now.toLocaleTimeString();
+}
+updateDate(); setInterval(updateDate,1000);
+function speak(t){ try{ speechSynthesis.cancel(); let m=new SpeechSynthesisUtterance(t); m.lang="en-US"; speechSynthesis.speak(m);}catch(e){} }
+function updatePrice(){
+ let kg=parseFloat(document.getElementById('kg').value)||2;
+ document.getElementById('cash').innerText = kg+"kg = Rs."+(kg*lastRate);
+}
+
+async function loadModel(){
+ if(model) return;
+ document.getElementById('aiStatus').innerText = "Loading AI...";
+ model = await tmImage.load(MODEL_URL+"model.json", MODEL_URL+"metadata.json");
+ document.getElementById('aiStatus').innerText = "AI Ready - 10 Class";
+}
+
+async function startCamera(){
+ try{
+  let s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:"environment"}}, audio:false});
+  let v=document.getElementById('cam');
+  v.srcObject=s;
+  v.style.display="block";
+  v.onloadedmetadata = () => { v.play(); };
+  document.getElementById('preview').style.display="none";
+  await loadModel();
+  detectLoop();
+ }catch(e){
+  try{
+   let s2=await navigator.mediaDevices.getUserMedia({video:true});
+   let v=document.getElementById('cam'); v.srcObject=s2; v.style.display="block"; v.play();
+   document.getElementById('preview').style.display="none";
+   await loadModel(); detectLoop();
+  }catch(e2){ document.getElementById('fileInput').click(); }
+ }
+}
+
+async function detectLoop(){
+ let v=document.getElementById('cam'); if(v.style.display=="none" ||!model) return;
+ let c=document.getElementById('canvas'); c.width=224; c.height=224;
+ c.getContext('2d').drawImage(v,0,0,224,224);
+ let pred=await model.predict(c);
+ let best=pred.sort((a,b)=>b.probability-a.probability)[0];
+ if(best.probability>0.5) autoShow(best.className);
+ requestAnimationFrame(detectLoop);
+}
+
+function handleFile(file){
+ let img=document.getElementById('preview');
+ if(img.src && img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+ img.src = URL.createObjectURL(file);
+ img.style.display="block";
+ document.getElementById('cam').style.display="none";
+ document.getElementById('result').innerText="Analyzing...";
+ img.onload = async () => {
+   await loadModel();
+   let c=document.getElementById('canvas'); c.width=224; c.height=224;
+   c.getContext('2d').drawImage(img,0,0,224,224);
+   let pred=await model.predict(c);
+   let best=pred.sort((a,b)=>b.probability-a.probability)[0];
+   autoShow(best.className);
+ };
+}
+document.getElementById('fileInput').onchange=e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); };
+document.getElementById('galleryInput').onchange=e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); };
+
+function autoShow(className){
+ let name=className.toLowerCase();
+ let kg=parseFloat(document.getElementById('kg').value)||2;
+
+ // FINAL 10 CLASS RATES
+ if(name.includes("plastic")){ lastDetected="Plastic Waste"; lastRate=12; }
+ else if(name.includes("paper")){ lastDetected="Paper Waste"; lastRate=13; }
+ else if(name.includes("iron")){ lastDetected="Iron Waste"; lastRate=28; }
+ else if(name.includes("wood")){ lastDetected="Wood Waste"; lastRate=9; }
+ else if(name.includes("copper")){ lastDetected="Copper Waste"; lastRate=550; }
+ else if(name.includes("aluminium") || name.includes("aluminum")){ lastDetected="Aluminium Waste"; lastRate=120; }
+ else if(name.includes("leather")){ lastDetected="Leather Waste"; lastRate=12; }
+ else if(name.includes("textile") || name.includes("cloth") || name.includes("fabric")){ lastDetected="Textile Waste"; lastRate=13; }
+ else if(name.includes("electric") || name.includes("e-waste") || name.includes("ewaste")){ lastDetected="E-Waste"; lastRate=40; }
+ else if(name.includes("construction") || name.includes("concrete") || name.includes("brick") || name.includes("debris")){ lastDetected="Construction Waste"; lastRate=1; }
+ else { lastDetected=className; lastRate=12; }
+
+ document.getElementById('result').innerText="Detected: "+lastDetected.toUpperCase();
+ document.getElementById('cash').innerText=kg+"kg = Rs."+(kg*lastRate);
+ document.getElementById('aiStatus').innerText="AI Result: "+lastDetected+" ("+Math.round(kg*lastRate)+" Rs)";
+ speak("I detected "+lastDetected);
+}
+
+function generateBill(){
+ let kg=parseFloat(document.getElementById('kg').value)||2;
+ let total=kg*lastRate;
+ document.getElementById('bill').style.display="block";
+ document.getElementById('b_item').innerText=lastDetected;
+ document.getElementById('b_kg').innerText=kg+"kg";
+ document.getElementById('b_total').innerText="Rs."+total;
+ document.getElementById('b_grand').innerText="Grand Total: Rs."+total;
+ updateDate(); speak("Bill generated. Total "+total+" rupees");
+}
+loadModel();
+</script>
+</body>
+</html></pre>
+        </body>
+    </html>
